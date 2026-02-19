@@ -36,11 +36,7 @@ export async function onRequest(context) {
     // Log response details
     console.log(response.ok, response.status);
 
-    // Allow the admin page to directly view the image
-    const isAdmin = request.headers.get('Referer')?.includes(`${url.origin}/admin`);
-    if (isAdmin) {
-        return response;
-    }
+
 
     // Check if KV storage is available
     if (!env.img_url) {
@@ -77,7 +73,7 @@ export async function onRequest(context) {
 
     // Handle based on ListType and Label
     if (metadata.ListType === "White") {
-        return response;
+        return safeResponse(response);
     } else if (metadata.ListType === "Block" || metadata.Label === "adult") {
         const referer = request.headers.get('Referer');
         const redirectUrl = referer ? "https://static-res.pages.dev/teleimage/img-block-compressed.png" : `${url.origin}/block-img.html`;
@@ -123,8 +119,29 @@ export async function onRequest(context) {
     console.log("Saving metadata");
     await env.img_url.put(params.id, "", { metadata });
 
-    // Return file content
-    return response;
+    // Return file content with security headers
+    return safeResponse(response);
+}
+
+/**
+ * Wraps a Response with security headers to prevent XSS.
+ * - Always sets X-Content-Type-Options: nosniff
+ * - For non-media types, forces download via Content-Disposition: attachment
+ */
+function safeResponse(response) {
+    const newHeaders = new Headers(response.headers);
+    newHeaders.set('X-Content-Type-Options', 'nosniff');
+
+    const contentType = newHeaders.get('Content-Type');
+    if (!contentType || (!contentType.startsWith('image/') && !contentType.startsWith('video/') && !contentType.startsWith('audio/'))) {
+        newHeaders.set('Content-Type', 'application/octet-stream');
+        newHeaders.set('Content-Disposition', 'attachment');
+    }
+
+    return new Response(response.body, {
+        status: response.status,
+        headers: newHeaders
+    });
 }
 
 async function getFilePath(env, file_id) {
